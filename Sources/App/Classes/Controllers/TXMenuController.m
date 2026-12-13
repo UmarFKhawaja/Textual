@@ -137,6 +137,10 @@ NS_ASSUME_NONNULL_BEGIN
 		self.muteNotificationsSoundsFileMenuItem.state = NSControlStateValueOn;
 	}
 
+	NSString *reloadLogsTitle = TXTLS(@"BasicLanguage[reload-query-logs]");
+	[self.mainMenuQueryMenu itemWithTag:MTMMQueryReloadLogs].title = reloadLogsTitle;
+	[self.channelViewGeneralMenu itemWithTag:MTWKGeneralReloadLogs].title = reloadLogsTitle;
+
 	[self.channelViewGeneralMenu itemWithTag:MTWKGeneralChannelMenu].submenu = [self.mainMenuChannelMenu copy];
 
 	[self setupOtherServices];

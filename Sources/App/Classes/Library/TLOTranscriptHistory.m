@@ -41,6 +41,7 @@
 #import "IRCChannel.h"
 #import "TLOFileLoggerPrivate.h"
 #import "TLOTranscriptHistory.h"
+#import "TLOLocalization.h"
 #import "TVCLogLinePrivate.h"
 
 #import <fcntl.h>
@@ -71,6 +72,41 @@
 	return self;
 }
 
+/* Match only standalone logger records, before parsing nicknames. Older logs
+   can have different lengths of dash padding around the same localized text. */
+static BOOL IsSessionMarker(NSString *body)
+{
+	if (![body hasPrefix:@"---"] || ![body hasSuffix:@"---"]) {
+		return NO;
+	}
+
+	static NSSet<NSString *> *labels;
+	static NSCharacterSet *padding;
+	static dispatch_once_t onceToken;
+	dispatch_once(&onceToken, ^{
+		padding = [NSCharacterSet characterSetWithCharactersInString:@"-"];
+		labels = [NSSet setWithObjects:[TXTLS(@"IRC[qrg-ua]") stringByTrimmingCharactersInSet:padding],
+			[TXTLS(@"IRC[d5d-uy]") stringByTrimmingCharactersInSet:padding], nil];
+	});
+	return [labels containsObject:[body stringByTrimmingCharactersInSet:padding]];
+}
+
++ (BOOL)isCachedSessionMarker:(TVCLogLine *)line
+{
+	if (!line.isTranscriptLine) {
+		return NO;
+	}
+	if (line.nickname == nil) {
+		return IsSessionMarker(line.messageBody);
+	}
+
+	/* The original importer parsed the opening dashes as a notice sender. */
+	if (line.lineType == TVCLogLineTypeNotice && [line.nickname hasPrefix:@"--"]) {
+		return IsSessionMarker([NSString stringWithFormat:@"-%@- %@", line.nickname, line.messageBody]);
+	}
+	return NO;
+}
+
 /* The writer uses a fixed timestamp independent of the selected theme.
    Keep unrecognized message bodies verbatim, including server events. */
 - (TVCLogLine *)lineFromData:(NSData *)data filename:(NSString *)filename offset:(off_t)offset formatter:(NSDateFormatter *)formatter
@@ -90,7 +126,7 @@
 	if ([body hasSuffix:@"\r"]) {
 		body = [body substringToIndex:body.length - 1];
 	}
-	if (body.length == 0 || [body isEqualToString:@" "]) {
+	if (body.length == 0 || [body isEqualToString:@" "] || IsSessionMarker(body)) {
 		return nil;
 	}
 

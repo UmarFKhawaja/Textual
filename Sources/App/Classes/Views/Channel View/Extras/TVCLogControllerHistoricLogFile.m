@@ -43,6 +43,7 @@
 #import "IRCWorld.h"
 #import "TDCAlert.h"
 #import "TLOLocalization.h"
+#import "TLOTranscriptHistory.h"
 #import "TPCPathInfo.h"
 #import "TPCPreferencesLocalPrivate.h"
 #import "TPCPreferencesUserDefaults.h"
@@ -299,10 +300,41 @@ NS_ASSUME_NONNULL_BEGIN
 			continue;
 		}
 
-		[logLines addObject:logLine];
+		if (![TLOTranscriptHistory isCachedSessionMarker:logLine]) {
+			[logLines addObject:logLine];
+		}
 	}
 
 	return [logLines copy];
+}
+
+/* Old caches can contain session markers. Fill the requested page with
+   visible rows so WebKit can still scroll past a page containing markers. */
+- (void)completeHistoryPage:(NSArray<TVCLogLineXPC *> *)page
+					forItem:(IRCTreeItem *)item
+					  after:(BOOL)after
+				 fetchLimit:(NSUInteger)limit
+				limitToDate:(nullable NSDate *)date
+				 completion:(void (^)(NSArray<TVCLogLine *> *))completion
+{
+	NSArray *lines = [self _logLinesFromXPCObjects:page];
+	if (limit == 0 || page.count < limit || lines.count == limit) {
+		completion(lines);
+		return;
+	}
+
+	NSUInteger missing = limit - lines.count;
+	if (after) {
+		[self fetchEntriesForItem:item afterUniqueIdentifier:page.lastObject.uniqueIdentifier
+			fetchLimit:missing limitToDate:date withCompletionBlock:^(NSArray *later) {
+				completion([lines arrayByAddingObjectsFromArray:later]);
+			}];
+	} else {
+		[self fetchEntriesForItem:item beforeUniqueIdentifier:page.firstObject.uniqueIdentifier
+			fetchLimit:missing limitToDate:date withCompletionBlock:^(NSArray *earlier) {
+				completion([earlier arrayByAddingObjectsFromArray:lines]);
+			}];
+	}
 }
 
 - (void)fetchEntriesForItem:(IRCTreeItem *)item
@@ -320,9 +352,11 @@ NS_ASSUME_NONNULL_BEGIN
 									   fetchLimit:fetchLimit
 									  limitToDate:limitToDate
 							  withCompletionBlock:^(NSArray<TVCLogLineXPC *> *entries) {
-								  NSArray *logLines = [weakSelf _logLinesFromXPCObjects:entries];
-
-								  completionBlock(logLines);
+								  NSArray *ordered = ascending ? entries : entries.reverseObjectEnumerator.allObjects;
+								  [weakSelf completeHistoryPage:ordered forItem:item after:ascending fetchLimit:fetchLimit
+													limitToDate:limitToDate completion:^(NSArray *lines) {
+									  completionBlock(ascending ? lines : lines.reverseObjectEnumerator.allObjects);
+								  }];
 							  }];
 }
 
@@ -364,9 +398,8 @@ NS_ASSUME_NONNULL_BEGIN
 									   fetchLimit:fetchLimit
 									  limitToDate:limitToDate
 							  withCompletionBlock:^(NSArray<TVCLogLineXPC *> *entries) {
-								  NSArray *logLines = [weakSelf _logLinesFromXPCObjects:entries];
-
-								  completionBlock(logLines);
+								  [weakSelf completeHistoryPage:entries forItem:item after:NO fetchLimit:fetchLimit
+													limitToDate:limitToDate completion:completionBlock];
 							  }];
 }
 
@@ -385,9 +418,8 @@ NS_ASSUME_NONNULL_BEGIN
 									   fetchLimit:fetchLimit
 									  limitToDate:limitToDate
 							  withCompletionBlock:^(NSArray<TVCLogLineXPC *> *entries) {
-								  NSArray *logLines = [weakSelf _logLinesFromXPCObjects:entries];
-
-								  completionBlock(logLines);
+								  [weakSelf completeHistoryPage:entries forItem:item after:YES fetchLimit:fetchLimit
+													limitToDate:limitToDate completion:completionBlock];
 							  }];
 }
 

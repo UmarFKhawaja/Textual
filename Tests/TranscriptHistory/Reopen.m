@@ -6,6 +6,9 @@
 #import "IRCChannelConfig.h"
 #import "TVCLogView.h"
 #import "TVCLogController.h"
+#import "TLOLocalization.h"
+#import "TVCLogLinePrivate.h"
+#import "TVCLogControllerHistoricLogFilePrivate.h"
 #import "TXMenuController.h"
 #import "TXMasterController.h"
 #import "TVCMainWindow.h"
@@ -83,9 +86,15 @@ static void CheckView(NSString *label, IRCTreeItem *item, NSArray *expected)
 		Check(label, NO, retry);
 		return;
 	}
-	NSString *script = @"Textual.finishedLoadingHistory && Array.from(document.querySelectorAll('#messageBuffer div.line'), row => ({id:row.id, historic:row.classList.contains('historic'), divider:row.nextElementSibling?.classList.contains('session_indicator') || false, text:row.textContent.trim()}))";
+	NSString *script = @"Textual.finishedLoadingHistory && Array.from(document.querySelectorAll('#messageBuffer div.line'), row => ({id:row.id, nick:row.querySelector('.sender')?.getAttribute('data-nickname') || '', historic:row.classList.contains('historic'), divider:row.nextElementSibling?.classList.contains('session_indicator') || false, text:row.textContent.trim()}))";
 	[item.viewController.backingView evaluateJavaScript:script completionHandler:^(id value) {
 		lastRows = [value isKindOfClass:NSArray.class] ? value : @[];
+		for (NSDictionary *row in lastRows) {
+			if (([row[@"text"] containsString:@"Begin Session"] || [row[@"text"] containsString:@"End Session"]) &&
+				![row[@"nick"] isEqualToString:@"ReplayPeer"]) {
+				Fail([NSString stringWithFormat:@"session marker in restored view: %@", row[@"text"]]);
+			}
+		}
 		Check(label, [value isKindOfClass:NSArray.class] && [Tokens(lastRows) isEqual:expected], retry);
 	}];
 }
@@ -147,15 +156,28 @@ static void RunTranscriptProbe(TXMasterController *master)
 	[steps addObject:^{ CheckView(@"initial live messages", query, live); }];
 	Step(^{
 		path = [TLOFileLogger writePathForItem:query];
-		Write(@"[2020-01-01T10:00:00+0000] <ReplayPeer> txprobe-archive\n", [path stringByAppendingPathComponent:@"2020-01-01.txt"]);
-		if (![reload.title isEqualToString:@"Reload logs"] || ![master.menuController _validateMenuItem:reload] || reload.hidden) {
+		NSString *archive = [NSString stringWithFormat:@"[2020-01-01T09:00:00+0000] %@\n"
+			@"[2020-01-01T09:30:00+0000] <ReplayPeer> %@\n"
+			@"[2020-01-01T10:00:00+0000] <ReplayPeer> txprobe-archive\n"
+			@"[2020-01-01T10:01:00+0000] %@\n", TXTLS(@"IRC[qrg-ua]"), TXTLS(@"IRC[qrg-ua]"), TXTLS(@"IRC[d5d-uy]")];
+		Write(archive, [path stringByAppendingPathComponent:@"2020-01-01.txt"]);
+		NSMenuItem *chatReload = [master.menuController.channelViewGeneralMenu itemWithTag:MTWKGeneralReloadLogs];
+		NSString *title = TXTLS(@"BasicLanguage[reload-query-logs]");
+		if (![title isEqualToString:@"Reload logs"] || ![reload.title isEqualToString:title] || ![chatReload.title isEqualToString:title] || ![master.menuController _validateMenuItem:reload] || reload.hidden) {
 			Fail([NSString stringWithFormat:@"query menu %@, main %d, sheet %@, selected %@, folder %@", reload,
 				master.mainWindow.isMainWindow, master.mainWindow.attachedSheet.title, master.mainWindow.selectedChannel.name, [TPCPathInfo transcriptFolder]]);
 		}
 		Activate(reload);
 	});
 	[steps addObject:^{ CheckView(@"merging preserves both identical messages", query, merged); }];
-	Step(^{ Activate(reload); });
+	Step(^{
+		BOOL foundQuotedMarker = NO;
+		for (NSDictionary *row in lastRows) {
+			if ([row[@"nick"] isEqualToString:@"ReplayPeer"] && [row[@"text"] containsString:TXTLS(@"IRC[qrg-ua]")]) foundQuotedMarker = YES;
+		}
+		if (!foundQuotedMarker) Fail(@"a user-authored copy of the marker was lost");
+		Activate(reload);
+	});
 	[steps addObject:^{
 		Poll(@"second reload completes", ^BOOL{ return ![[query.viewController valueForKey:@"reloadingHistory"] boolValue]; });
 	}];
@@ -189,6 +211,7 @@ static void RunTranscriptProbe(TXMasterController *master)
 		for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:path error:NULL]) {
 			[disk appendString:[NSString stringWithContentsOfFile:[path stringByAppendingPathComponent:name] encoding:NSUTF8StringEncoding error:NULL]];
 		}
+		if (![disk containsString:TXTLS(@"IRC[qrg-ua]")] || ![disk containsString:TXTLS(@"IRC[d5d-uy]")]) Fail(@"session markers removed from the transcript file");
 		if ([disk componentsSeparatedByString:@"txprobe-repeat"].count != 3 || [disk componentsSeparatedByString:@"txprobe-archive"].count != 2) Fail(@"transcript was rewritten");
 	});
 
@@ -207,7 +230,9 @@ static void RunTranscriptProbe(TXMasterController *master)
 			NSString *directory = [base stringByAppendingPathComponent:relative];
 			[NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];
 			NSMutableString *records = [NSMutableString string];
+			[records appendFormat:@"[2020-01-01T09:00:00+0000] %@\n", TXTLS(@"IRC[qrg-ua]")];
 			for (NSString *token in pages) [records appendFormat:@"[2020-01-01T10:00:00+0000] %@\n", token];
+			[records appendFormat:@"[2020-01-01T10:30:00+0000] %@\n", TXTLS(@"IRC[d5d-uy]")];
 			Write(records, [directory stringByAppendingPathComponent:@"2020-01-01.txt"]);
 		}
 		savedConfig = [other copy];
@@ -240,5 +265,28 @@ static void RunTranscriptProbe(TXMasterController *master)
 	[steps addObject:^{ CheckView(@"disabled scrollback restore leaves the console empty", second, @[]); }];
 	Step(^{ [master.mainWindow select:channel]; });
 	[steps addObject:^{ CheckView(@"disabled scrollback restore leaves the channel empty", channel, @[]); }];
+	/* Simulate both representations written by the previous importer. Put a
+	   marker on each side of a real entry to exercise paging in both directions. */
+	__block BOOL legacyChecked = NO;
+	Step(^{
+		TVCLogControllerHistoricLogFile *history = TVCLogControllerHistoricLogSharedInstance();
+		IRCChannel *oldQuery = [master.world createPrivateMessage:@"LegacyCache" onClient:client];
+		for (NSArray *record in @[@[@"first", @"", @"txprobe-first"], @[@"start", @"", TXTLS(@"IRC[qrg-ua]")],
+								  @[@"middle", @"", @"txprobe-middle"], @[@"end", @"-----------", @"End Session -------------"],
+								  @[@"last", @"", @"txprobe-last"]]) {
+			NSString *nick = record[1];
+			TVCLogLine *line = [TVCLogLine transcriptLineWithIdentifier:[@"transcript-" stringByAppendingString:record[0]]
+				date:[NSDate date] messageBody:record[2] nickname:nick.length ? nick : nil lineType:nick.length ? TVCLogLineTypeNotice : TVCLogLineTypeDebug];
+			[history writeNewEntryWithLogLine:line forItem:oldQuery];
+		}
+		[history fetchEntriesForItem:oldQuery beforeUniqueIdentifier:@"transcript-last" fetchLimit:2 limitToDate:nil withCompletionBlock:^(NSArray *before) {
+			if (![[before valueForKey:@"messageBody"] isEqual:@[@"txprobe-first", @"txprobe-middle"]]) Fail(@"legacy markers in backward page");
+			[history fetchEntriesForItem:oldQuery afterUniqueIdentifier:@"transcript-first" fetchLimit:2 limitToDate:nil withCompletionBlock:^(NSArray *after) {
+				if (![[after valueForKey:@"messageBody"] isEqual:@[@"txprobe-middle", @"txprobe-last"]]) Fail(@"legacy markers in forward page");
+				dispatch_async(dispatch_get_main_queue(), ^{ legacyChecked = YES; });
+			}];
+		}];
+	});
+	[steps addObject:^{ Poll(@"legacy cached markers are skipped without shortening pages", ^{ return legacyChecked; }); }];
 	Advance();
 }

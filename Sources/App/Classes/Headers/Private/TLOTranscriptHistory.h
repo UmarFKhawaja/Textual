@@ -46,6 +46,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface TLOTranscriptHistory : NSObject
 @property (readonly, copy) NSString *directory;
 @property (readonly, copy) NSDate *snapshotDate;
++ (BOOL)isCachedSessionMarker:(TVCLogLine *)line;
 - (nullable instancetype)initWithItem:(IRCTreeItem *)item;
 - (NSArray<TVCLogLine *> *)readLastLines:(NSUInteger)limit;
 @end

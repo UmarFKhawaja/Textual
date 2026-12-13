@@ -94,7 +94,7 @@
                         <action selector="openChannelLogs:" target="267" id="2571"/>
                     </connections>
                 </menuItem>
-                <menuItem title="Reload logs" tag="1210" id="Kk9-aB-HhV">
+                <menuItem title="" tag="1210" id="Kk9-aB-HhV">
                     <modifierMask key="keyEquivalentModifierMask"/>
                     <connections>
                         <action selector="reloadQueryLogs:" target="267" id="YPc-Ye-SgR"/>
@@ -1341,7 +1341,7 @@ CA
                         <action selector="openChannelLogs:" target="267" id="Fgb-hr-F9e"/>
                     </connections>
                 </menuItem>
-                <menuItem title="Reload logs" tag="1803" id="LY8-GG-WX1">
+                <menuItem title="" tag="1803" id="LY8-GG-WX1">
                     <modifierMask key="keyEquivalentModifierMask"/>
                     <connections>
                         <action selector="reloadQueryLogs:" target="267" id="GGa-EV-Bqq"/>
