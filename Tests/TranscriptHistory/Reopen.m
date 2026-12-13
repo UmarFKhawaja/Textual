@@ -14,6 +14,12 @@
 #import "TPCPreferencesLocalPrivate.h"
 #import "TPCPreferencesUserDefaults.h"
 
+/* AppKit applies a separate focus check to every menu when another app is
+   frontmost. Exercise the query menu's own validation in this test host. */
+@interface TXMenuController (TranscriptTestMenuValidation)
+- (BOOL)_validateMenuItem:(NSMenuItem *)item;
+@end
+
 typedef void (^ProbeStep)(void);
 static NSMutableArray<ProbeStep> *steps;
 static NSDate *deadline;
@@ -99,8 +105,6 @@ static void RunTranscriptProbe(TXMasterController *master)
 {
 	if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"local.textual.transcript-test"]) Fail(@"isolation");
 	steps = [NSMutableArray array];
-	[NSApp activateIgnoringOtherApps:YES];
-	[master.mainWindow makeKeyAndOrderFront:nil];
 	NSURL *folder = [NSURL fileURLWithPath:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/TranscriptFixture"] isDirectory:YES];
 	[NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:NULL];
 	NSData *bookmark = [folder bookmarkDataWithOptions:NSURLBookmarkCreationWithSecurityScope includingResourceValuesForKeys:nil relativeToURL:nil error:NULL];
@@ -144,7 +148,7 @@ static void RunTranscriptProbe(TXMasterController *master)
 	Step(^{
 		path = [TLOFileLogger writePathForItem:query];
 		Write(@"[2020-01-01T10:00:00+0000] <ReplayPeer> txprobe-archive\n", [path stringByAppendingPathComponent:@"2020-01-01.txt"]);
-		if (![reload.title isEqualToString:@"Reload logs"] || ![(id<NSMenuItemValidation>)master.menuController validateMenuItem:reload]) {
+		if (![reload.title isEqualToString:@"Reload logs"] || ![master.menuController _validateMenuItem:reload] || reload.hidden) {
 			Fail([NSString stringWithFormat:@"query menu %@, main %d, sheet %@, selected %@, folder %@", reload,
 				master.mainWindow.isMainWindow, master.mainWindow.attachedSheet.title, master.mainWindow.selectedChannel.name, [TPCPathInfo transcriptFolder]]);
 		}
